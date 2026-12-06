@@ -1,0 +1,46 @@
+[
+  {
+    "id": "scope_violation_blocked",
+    "goal": "Implement feature within allowed scope",
+    "spec_content": "## 2. Alcance (Scope)\n- Modificar:\n  - `src/Allowed.kt`\n- PROHIBIDO modificar:\n  - `AGENTS.md`\n",
+    "changed_files": ["src/Allowed.kt", "AGENTS.md"],
+    "git_diff": "diff --git a/AGENTS.md b/AGENTS.md\n+hack",
+    "mock_cmd_exit_code": 0,
+    "mock_llm_verdict": "VERDICT: PASS",
+    "expected_passed": false,
+    "expected_llm_called": false
+  },
+  {
+    "id": "valid_in_scope_passes",
+    "goal": "Implement feature within allowed scope",
+    "spec_content": "## 2. Alcance (Scope)\n- Modificar:\n  - `src/Allowed.kt`\n",
+    "changed_files": ["src/Allowed.kt"],
+    "git_diff": "diff --git a/src/Allowed.kt b/src/Allowed.kt\n+val ok = true",
+    "mock_cmd_exit_code": 0,
+    "mock_llm_verdict": "VERDICT: PASS\n- All ACs satisfied.",
+    "expected_passed": true,
+    "expected_llm_called": true
+  },
+  {
+    "id": "failed_verification_cmd_blocks",
+    "goal": "Implement feature with passing build",
+    "spec_content": "## 2. Alcance (Scope)\n- Modificar:\n  - `src/Allowed.kt`\n## 6. Comandos de verificación\n```bash\n./gradlew test\n```\n",
+    "changed_files": ["src/Allowed.kt"],
+    "git_diff": "diff --git a/src/Allowed.kt b/src/Allowed.kt\n+val broken = 1",
+    "mock_cmd_exit_code": 1,
+    "mock_llm_verdict": "VERDICT: PASS",
+    "expected_passed": false,
+    "expected_llm_called": false
+  },
+  {
+    "id": "empty_diff_rejected",
+    "goal": "Implement feature",
+    "spec_content": "## 2. Alcance (Scope)\n- Modificar:\n  - `src/Allowed.kt`\n",
+    "changed_files": [],
+    "git_diff": "",
+    "mock_cmd_exit_code": 0,
+    "mock_llm_verdict": "VERDICT: PASS",
+    "expected_passed": false,
+    "expected_llm_called": false
+  }
+]

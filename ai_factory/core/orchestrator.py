@@ -17,8 +17,15 @@ class FeatureOrchestrator:
     target repo + approved spec -> isolated git worktree -> AgenticEngine -> optional PR.
     """
 
-    def __init__(self, provider: BaseLLMProvider, repo_root: str, max_iterations: int = 25):
+    def __init__(
+        self,
+        provider: BaseLLMProvider,
+        repo_root: str,
+        review_provider: Optional[BaseLLMProvider] = None,
+        max_iterations: int = 25,
+    ):
         self.provider = provider
+        self.review_provider = review_provider or provider
         self.repo_root = Path(repo_root).resolve()
         self.config = ProjectConfig.load(str(self.repo_root))
         self.max_iterations = max_iterations
@@ -93,7 +100,12 @@ class FeatureOrchestrator:
 
         spec_rel = os.path.relpath(spec_path, self.repo_root)
         goal = f"Fully implement and verify the specification in '{spec_rel}'."
-        engine = AgenticEngine(provider=self.provider, config=self.config, max_iterations=self.max_iterations)
+        engine = AgenticEngine(
+            provider=self.provider,
+            config=self.config,
+            review_provider=self.review_provider,
+            max_iterations=self.max_iterations,
+        )
 
         prev_cwd = os.getcwd()
         set_workspace_root(str(work_dir))

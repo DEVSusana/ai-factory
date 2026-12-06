@@ -1,20 +1,14 @@
 import argparse
 import json
-import os
 import sys
 from pathlib import Path
 
 from ai_factory.core.orchestrator import FeatureOrchestrator
 from ai_factory.core.telemetry import RunLedger
+from ai_factory.evals.eval_harness import run_eval_suite
+from ai_factory.mcp_server import serve_stdio
 from ai_factory.project_config import ProjectConfig
-
-
-def _build_provider(provider_name: str):
-    if provider_name == "claude":
-        from ai_factory.providers.anthropic_provider import AnthropicProvider
-        return AnthropicProvider()
-    from ai_factory.providers.gemini_provider import GeminiProvider
-    return GeminiProvider()
+from ai_factory.providers.router import ModelRouter
 
 
 def main(argv=None) -> int:
@@ -29,6 +23,7 @@ def main(argv=None) -> int:
     run_p.add_argument("--repo", default=".", help="Path to target repository")
     run_p.add_argument("--spec", required=True, help="Path to spec markdown file")
     run_p.add_argument("--provider", choices=["gemini", "claude"], default="gemini")
+    run_p.add_argument("--reviewer-provider", choices=["gemini", "claude"], default=None)
     run_p.add_argument("--no-worktree", action="store_true", help="Run directly in repo instead of git worktree")
     run_p.add_argument("--pr", action="store_true", help="Offer GitHub PR creation after approval")
     run_p.add_argument("--auto", action="store_true", help="Auto-confirm prompts")
@@ -36,7 +31,21 @@ def main(argv=None) -> int:
     ledger_p = sub.add_parser("ledger", help="Show FinOps telemetry summary for a repository")
     ledger_p.add_argument("--repo", default=".", help="Path to target repository")
 
+    eval_p = sub.add_parser("eval", help="Run deterministic harness eval suite")
+    eval_p.add_argument("--cases", default=None, help="Optional path to custom eval cases JSON")
+
+    sub.add_parser("mcp", help="Run stdio JSON-RPC 2.0 MCP server for Antigravity/IDE clients")
+
     args = parser.parse_args(argv)
+
+    if args.command == "mcp":
+        return serve_stdio()
+
+    if args.command == "eval":
+        scorecard = run_eval_suite(Path(args.cases) if args.cases else None)
+        print(json.dumps(scorecard, indent=2))
+        return 0 if scorecard["passed"] == scorecard["total"] else 1
+
     repo_root = str(Path(args.repo).resolve())
 
     if args.command == "init":
@@ -51,8 +60,9 @@ def main(argv=None) -> int:
         return 0
 
     if args.command == "run":
-        provider = _build_provider(args.provider)
-        orchestrator = FeatureOrchestrator(provider=provider, repo_root=repo_root)
+        builder = ModelRouter.build_provider(args.provider, role="builder")
+        reviewer = ModelRouter.build_provider(args.reviewer_provider or args.provider, role="reviewer")
+        orchestrator = FeatureOrchestrator(provider=builder, review_provider=reviewer, repo_root=repo_root)
         ok = orchestrator.run(
             spec_file=args.spec,
             use_worktree=not args.no_worktree,

@@ -8,8 +8,11 @@ from ai_factory import cli
 from ai_factory.core.engine import AgenticEngine
 from ai_factory.core.system_tools import set_workspace_root
 from ai_factory.core.telemetry import RunLedger
+from ai_factory.evals.eval_harness import run_eval_suite
+from ai_factory.mcp_server import process_request
 from ai_factory.project_config import ProjectConfig
 from ai_factory.providers.base import LLMResponse
+from ai_factory.providers.router import ModelRouter
 
 
 class TestAiFactory(unittest.TestCase):
@@ -71,6 +74,37 @@ class TestAiFactory(unittest.TestCase):
 
             rc_ledger = cli.main(["ledger", "--repo", tmpdir])
             self.assertEqual(rc_ledger, 0)
+
+    def test_model_router_resolves_builder_vs_reviewer_tiers(self):
+        self.assertEqual(ModelRouter.resolve_model("gemini", "builder"), "gemini-3.1-flash-lite")
+        self.assertEqual(ModelRouter.resolve_model("gemini", "reviewer"), "gemini-2.5-pro")
+        self.assertEqual(ModelRouter.resolve_model("claude", "fast"), "claude-3-5-haiku-20241022")
+
+    def test_mcp_server_tools_and_eval_harness(self):
+        init_resp = process_request({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        self.assertEqual(init_resp["result"]["serverInfo"]["name"], "ai-factory")
+
+        list_resp = process_request({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        tool_names = [t["name"] for t in list_resp["result"]["tools"]]
+        self.assertIn("factory_check_scope", tool_names)
+
+        scope_resp = process_request({
+            "jsonrpc": "2.0",
+            "id": 3,
+            "method": "tools/call",
+            "params": {
+                "name": "factory_check_scope",
+                "arguments": {
+                    "spec_text": "## 2. Alcance\n- `domain/Sample.kt`",
+                    "files": ["domain/Sample.kt", "AGENTS.md"],
+                },
+            },
+        })
+        self.assertIn("AGENTS.md", scope_resp["result"]["content"][0]["text"])
+
+        scorecard = run_eval_suite()
+        self.assertEqual(scorecard["passed"], scorecard["total"])
+        self.assertEqual(cli.main(["eval"]), 0)
 
 
 if __name__ == "__main__":
