@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 
 from ai_factory.core.orchestrator import FeatureOrchestrator
+from ai_factory.core.swarm import SwarmOrchestrator
 from ai_factory.core.telemetry import RunLedger
 from ai_factory.evals.eval_harness import run_eval_suite
 from ai_factory.mcp_server import serve_stdio
@@ -33,6 +34,14 @@ def main(argv=None) -> int:
 
     eval_p = sub.add_parser("eval", help="Run deterministic harness eval suite")
     eval_p.add_argument("--cases", default=None, help="Optional path to custom eval cases JSON")
+
+    swarm_p = sub.add_parser("swarm", help="Run multiple disjoint specs concurrently in isolated git worktrees")
+    swarm_p.add_argument("--repo", default=".", help="Path to target repository")
+    swarm_p.add_argument("--specs", nargs="+", required=True, help="List of spec markdown files")
+    swarm_p.add_argument("--workers", type=int, default=2, help="Max concurrent workers")
+    swarm_p.add_argument("--provider", choices=["gemini", "claude"], default="gemini")
+    swarm_p.add_argument("--reviewer-provider", choices=["gemini", "claude"], default=None)
+    swarm_p.add_argument("--pr", action="store_true", help="Open GitHub PR for passing workers")
 
     sub.add_parser("mcp", help="Run stdio JSON-RPC 2.0 MCP server for Antigravity/IDE clients")
 
@@ -70,6 +79,19 @@ def main(argv=None) -> int:
             auto_confirm=args.auto,
         )
         return 0 if ok else 1
+
+    if args.command == "swarm":
+        swarm = SwarmOrchestrator(repo_root=repo_root, max_workers=args.workers)
+        results = swarm.run(
+            spec_files=args.specs,
+            provider_name=args.provider,
+            reviewer_provider=args.reviewer_provider,
+            create_pr=args.pr,
+        )
+        for r in results:
+            icon = "✅" if r.passed else "❌"
+            print(f"{icon} {r.spec_file} ({r.message})")
+        return 0 if all(r.passed for r in results) else 1
 
     return 1
 

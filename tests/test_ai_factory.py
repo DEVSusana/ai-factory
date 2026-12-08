@@ -6,6 +6,7 @@ from unittest.mock import MagicMock
 
 from ai_factory import cli
 from ai_factory.core.engine import AgenticEngine
+from ai_factory.core.swarm import SwarmOrchestrator
 from ai_factory.core.system_tools import set_workspace_root
 from ai_factory.core.telemetry import RunLedger
 from ai_factory.evals.eval_harness import run_eval_suite
@@ -105,6 +106,20 @@ class TestAiFactory(unittest.TestCase):
         scorecard = run_eval_suite()
         self.assertEqual(scorecard["passed"], scorecard["total"])
         self.assertEqual(cli.main(["eval"]), 0)
+
+    def test_swarm_detects_scope_overlap_and_allows_disjoint_specs(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            s1 = Path(tmpdir) / "s1.md"
+            s2 = Path(tmpdir) / "s2.md"
+            s3 = Path(tmpdir) / "s3.md"
+            s1.write_text("## 2. Alcance\n- `domain/A.kt`", encoding="utf-8")
+            s2.write_text("## 2. Alcance\n- `domain/`", encoding="utf-8")
+            s3.write_text("## 2. Alcance\n- `presentation/B.kt`", encoding="utf-8")
+
+            swarm = SwarmOrchestrator(repo_root=tmpdir, max_workers=2)
+            overlaps = swarm.detect_scope_overlaps([str(s1), str(s2)])
+            self.assertEqual(len(overlaps), 1)
+            self.assertEqual(swarm.detect_scope_overlaps([str(s1), str(s3)]), [])
 
 
 if __name__ == "__main__":
