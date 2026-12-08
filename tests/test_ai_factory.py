@@ -2,9 +2,10 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from ai_factory import cli
+from ai_factory.core.blueprint import BlueprintDecomposer
 from ai_factory.core.engine import AgenticEngine
 from ai_factory.core.swarm import SwarmOrchestrator
 from ai_factory.core.system_tools import set_workspace_root
@@ -120,6 +121,33 @@ class TestAiFactory(unittest.TestCase):
             overlaps = swarm.detect_scope_overlaps([str(s1), str(s2)])
             self.assertEqual(len(overlaps), 1)
             self.assertEqual(swarm.detect_scope_overlaps([str(s1), str(s3)]), [])
+
+    def test_blueprint_decomposer_and_live_eval_mode(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mock_planner = MagicMock()
+            mock_planner.chat.return_value = LLMResponse(
+                content=(
+                    '[{"slug": "domain-physio", "title": "Physio Domain", '
+                    '"objective": "Add physio session rules", "allowed_paths": ["domain/"], '
+                    '"forbidden_paths": ["presentation/"], "acceptance_criteria": ["Compiles"]}, '
+                    '{"slug": "ui-physio", "title": "Physio UI", '
+                    '"objective": "Add physio labels", "allowed_paths": ["presentation/"], '
+                    '"forbidden_paths": ["domain/"], "acceptance_criteria": ["Preview renders"]}]'
+                )
+            )
+            decomposer = BlueprintDecomposer(provider=mock_planner, repo_root=tmpdir)
+            specs = decomposer.decompose("Create white-label PhysioPro guild")
+            self.assertEqual(len(specs), 2)
+            self.assertTrue(all(p.exists() for p in specs))
+
+        fake_live = MagicMock()
+        fake_live.model = "gemini-3.8-flash"
+        fake_live.chat.return_value = LLMResponse(content="VERDICT: PASS", input_tokens=50, output_tokens=5)
+        with patch("ai_factory.evals.eval_harness.ModelRouter.build_provider", return_value=fake_live):
+            scorecard = run_eval_suite(live=True, provider_name="gemini")
+            self.assertEqual(scorecard["mode"], "live")
+            self.assertEqual(scorecard["passed"], scorecard["total"])
+            self.assertEqual(scorecard["input_tokens"], 50)
 
 
 if __name__ == "__main__":

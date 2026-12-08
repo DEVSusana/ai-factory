@@ -3,6 +3,7 @@ import json
 import sys
 from pathlib import Path
 
+from ai_factory.core.blueprint import BlueprintDecomposer
 from ai_factory.core.orchestrator import FeatureOrchestrator
 from ai_factory.core.swarm import SwarmOrchestrator
 from ai_factory.core.telemetry import RunLedger
@@ -32,8 +33,18 @@ def main(argv=None) -> int:
     ledger_p = sub.add_parser("ledger", help="Show FinOps telemetry summary for a repository")
     ledger_p.add_argument("--repo", default=".", help="Path to target repository")
 
-    eval_p = sub.add_parser("eval", help="Run deterministic harness eval suite")
+    eval_p = sub.add_parser("eval", help="Run harness eval suite (deterministic by default, or --live)")
     eval_p.add_argument("--cases", default=None, help="Optional path to custom eval cases JSON")
+    eval_p.add_argument("--live", action="store_true", help="Run against real ModelRouter reviewer model")
+    eval_p.add_argument("--provider", choices=["gemini", "claude"], default="gemini")
+
+    bp_p = sub.add_parser("blueprint", help="Decompose a Blueprint into disjoint specs (and optionally run swarm)")
+    bp_p.add_argument("--repo", default=".", help="Path to target repository")
+    bp_p.add_argument("--blueprint", required=True, help="Path to blueprint markdown/json file")
+    bp_p.add_argument("--out-dir", default="specs/generated", help="Output directory for generated specs")
+    bp_p.add_argument("--provider", choices=["gemini", "claude"], default="gemini")
+    bp_p.add_argument("--execute", action="store_true", help="Immediately execute generated specs via SwarmOrchestrator")
+    bp_p.add_argument("--workers", type=int, default=2, help="Max concurrent swarm workers if --execute is set")
 
     swarm_p = sub.add_parser("swarm", help="Run multiple disjoint specs concurrently in isolated git worktrees")
     swarm_p.add_argument("--repo", default=".", help="Path to target repository")
@@ -51,7 +62,11 @@ def main(argv=None) -> int:
         return serve_stdio()
 
     if args.command == "eval":
-        scorecard = run_eval_suite(Path(args.cases) if args.cases else None)
+        scorecard = run_eval_suite(
+            Path(args.cases) if args.cases else None,
+            live=args.live,
+            provider_name=args.provider,
+        )
         print(json.dumps(scorecard, indent=2))
         return 0 if scorecard["passed"] == scorecard["total"] else 1
 
@@ -92,6 +107,19 @@ def main(argv=None) -> int:
             icon = "✅" if r.passed else "❌"
             print(f"{icon} {r.spec_file} ({r.message})")
         return 0 if all(r.passed for r in results) else 1
+
+    if args.command == "blueprint":
+        bp_path = Path(args.blueprint) if Path(args.blueprint).is_absolute() else Path(repo_root) / args.blueprint
+        planner = ModelRouter.build_provider(args.provider, role="reviewer")
+        decomposer = BlueprintDecomposer(provider=planner, repo_root=repo_root)
+        spec_paths = decomposer.decompose(bp_path.read_text(encoding="utf-8"), output_dir=args.out_dir)
+        for sp in spec_paths:
+            print(f"📄 Generated disjoint spec: {sp}")
+        if args.execute:
+            swarm = SwarmOrchestrator(repo_root=repo_root, max_workers=args.workers)
+            results = swarm.run(spec_files=[str(p) for p in spec_paths], provider_name=args.provider)
+            return 0 if all(r.passed for r in results) else 1
+        return 0
 
     return 1
 
