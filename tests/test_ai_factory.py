@@ -78,7 +78,7 @@ class TestAiFactory(unittest.TestCase):
 
     def test_model_router_resolves_builder_vs_reviewer_tiers(self):
         self.assertEqual(ModelRouter.resolve_model("gemini", "builder"), "gemini-3.1-flash-lite")
-        self.assertEqual(ModelRouter.resolve_model("gemini", "reviewer"), "gemini-2.5-pro")
+        self.assertEqual(ModelRouter.resolve_model("gemini", "reviewer"), "gemini-3.8-flash")
         self.assertEqual(ModelRouter.resolve_model("claude", "fast"), "claude-3-5-haiku-20241022")
 
     def test_mcp_server_tools_and_eval_harness(self):

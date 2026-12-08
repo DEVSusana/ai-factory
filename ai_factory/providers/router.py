@@ -21,7 +21,7 @@ class ModelRouter:
     DEFAULT_MODELS = {
         ("gemini", "fast"): "gemini-3.1-flash-lite",
         ("gemini", "builder"): "gemini-3.1-flash-lite",
-        ("gemini", "reviewer"): "gemini-2.5-pro",
+        ("gemini", "reviewer"): "gemini-3.8-flash",
         ("claude", "fast"): "claude-3-5-haiku-20241022",
         ("claude", "builder"): "claude-3-5-sonnet-20241022",
         ("claude", "reviewer"): "claude-3-5-sonnet-20241022",

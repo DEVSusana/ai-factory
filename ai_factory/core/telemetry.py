@@ -9,6 +9,7 @@ MODEL_PRICING_PER_1M: Dict[str, Tuple[float, float, float]] = {
     "gemini-2.5-flash": (0.15, 0.60, 0.0375),
     "gemini-2.5-pro": (1.25, 10.00, 0.3125),
     "gemini-3.1-flash-lite": (0.10, 0.40, 0.025),
+    "gemini-3.8-flash": (0.30, 1.20, 0.075),
     "claude-3-5-sonnet": (3.00, 15.00, 0.30),
     "claude-3-7-sonnet": (3.00, 15.00, 0.30),
     "claude-3-5-haiku": (0.80, 4.00, 0.08),
