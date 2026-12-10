@@ -28,7 +28,7 @@ class GeminiProvider(BaseLLMProvider):
                 "To install it, run:\n"
                 "  pip3 install --break-system-packages google-genai\n"
                 "or in your virtual environment:\n"
-                "  pip install -r agents_dev/requirements.txt"
+                "  pip install -e ."
             )
 
         if not self.api_key:

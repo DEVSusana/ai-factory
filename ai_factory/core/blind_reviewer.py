@@ -9,6 +9,7 @@ from ai_factory.core.system_tools import (
     get_workspace_root,
     is_path_in_scope,
 )
+from ai_factory.project_config import ProjectConfig
 from ai_factory.providers.base import BaseLLMProvider
 
 MAX_DIFF_CHARS = 18000
@@ -23,6 +24,10 @@ class ReviewResult:
     verdict: str
     report: str
     changed_files: List[str] = field(default_factory=list)
+    input_tokens: int = 0
+    output_tokens: int = 0
+    cached_tokens: int = 0
+    model: str = ""
 
 
 class BlindReviewer:
@@ -33,15 +38,21 @@ class BlindReviewer:
     deterministic scope and verification-command checks.
     """
 
-    def __init__(self, provider: BaseLLMProvider, repo_root: Optional[str] = None):
+    def __init__(
+        self,
+        provider: BaseLLMProvider,
+        repo_root: Optional[str] = None,
+        config: Optional[ProjectConfig] = None,
+    ):
         self.provider = provider
         self.repo_root = os.path.abspath(repo_root) if repo_root else get_workspace_root()
+        self.config = config or ProjectConfig.load(self.repo_root)
 
     def _get_changed_files(self) -> List[str]:
         """Returns modified, added, or untracked relative file paths from git status."""
         try:
             output = subprocess.check_output(
-                ["git", "status", "--porcelain"],
+                ["git", "status", "--porcelain", "-uall"],
                 cwd=self.repo_root,
                 stderr=subprocess.DEVNULL,
                 text=True,
@@ -49,13 +60,49 @@ class BlindReviewer:
             files = []
             for line in output.splitlines():
                 if line.strip() and len(line) >= 4:
-                    files.append(line[3:].strip().strip('"'))
+                    rel = line[3:].strip().strip('"')
+                    if not rel.startswith(".agents/.telemetry/"):
+                        files.append(rel)
             return files
         except Exception:
             return []
 
+    def _format_untracked_diffs(self) -> str:
+        """Formats untracked files as unified diffs so newly created files are visible to the reviewer."""
+        try:
+            output = subprocess.check_output(
+                ["git", "ls-files", "--others", "--exclude-standard"],
+                cwd=self.repo_root,
+                stderr=subprocess.DEVNULL,
+                text=True,
+            )
+        except Exception:
+            return ""
+
+        blocks: List[str] = []
+        for rel_path in [line.strip() for line in output.splitlines() if line.strip()]:
+            if rel_path.startswith(".agents/.telemetry/"):
+                continue
+            full_path = os.path.join(self.repo_root, rel_path)
+            if not os.path.isfile(full_path):
+                continue
+            try:
+                with open(full_path, "r", encoding="utf-8", errors="replace") as f:
+                    lines = f.read().splitlines()
+                added = "\n".join(f"+{line}" for line in lines)
+                blocks.append(
+                    f"diff --git a/{rel_path} b/{rel_path}\n"
+                    f"new file mode 100644\n"
+                    f"--- /dev/null\n"
+                    f"+++ b/{rel_path}\n"
+                    f"@@ -0,0 +1,{len(lines)} @@\n{added}"
+                )
+            except Exception:
+                continue
+        return "\n".join(blocks)
+
     def _get_git_diff(self) -> str:
-        """Captures current working-tree and staged diff against HEAD."""
+        """Captures current working-tree, staged, and untracked file diffs against HEAD."""
         try:
             diff = subprocess.check_output(
                 ["git", "diff", "HEAD"],
@@ -63,9 +110,11 @@ class BlindReviewer:
                 stderr=subprocess.DEVNULL,
                 text=True,
             )
-            if len(diff) > MAX_DIFF_CHARS:
-                return diff[:MAX_DIFF_CHARS] + "\n\n... [DIFF TRUNCATED DUE TO SIZE] ..."
-            return diff
+            untracked = self._format_untracked_diffs()
+            combined = "\n".join(part for part in (diff.strip(), untracked.strip()) if part)
+            if len(combined) > MAX_DIFF_CHARS:
+                return combined[:MAX_DIFF_CHARS] + "\n\n... [DIFF TRUNCATED DUE TO SIZE] ..."
+            return combined
         except Exception as e:
             return f"ERROR capturing git diff: {e}"
 
@@ -132,14 +181,18 @@ class BlindReviewer:
         return True, "\n\n".join(logs)
 
     def _build_system_prompt(self) -> str:
-        return """You are an independent, strict Staff Android Reviewer (Blind Reviewer).
+        rules_lines = self.config.review_rules or [
+            "Check Architecture & Safety: flag hardcoded secrets, unsafe patterns, and missing tests for new logic."
+        ]
+        project_rules_block = " ".join(rules_lines)
+        return f"""You are an independent, strict {self.config.persona} acting as a Blind Reviewer for '{self.config.name}'.
 You did NOT write this code and you have NO access to the Builder's reasoning.
 Your ONLY job is to verify whether the actual git diff strictly satisfies the specification and engineering standards.
 
 ### REVIEW RULES (NON-NEGOTIABLE):
 1. Check every Acceptance Criterion (AC) in the spec against the actual diff. If an AC is missing or only partially implemented, verdict MUST be FAIL.
 2. Check Scope compliance: if the spec lists allowed/forbidden files, flag any unauthorized file modifications as FAIL.
-3. Check Clean Architecture & Safety: flag Android/AndroidX imports in `domain/`, `GlobalScope`, hardcoded secrets, or missing unit tests for new logic.
+3. Check Architecture & Safety: {project_rules_block}
 4. Do NOT be lenient. Never assume something works if it is not visible in the diff.
 
 ### MANDATORY OUTPUT FORMAT:
@@ -237,4 +290,8 @@ Then provide:
             verdict="PASS" if passed else "FAIL",
             report=report,
             changed_files=files,
+            input_tokens=int(getattr(response, "input_tokens", 0) or 0),
+            output_tokens=int(getattr(response, "output_tokens", 0) or 0),
+            cached_tokens=int(getattr(response, "cached_tokens", 0) or 0),
+            model=getattr(response, "model", "") or getattr(self.provider, "model", ""),
         )

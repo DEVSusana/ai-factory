@@ -14,7 +14,9 @@ class ProjectConfig:
     test_cmd: str = ""
     jit_rules: Dict[str, List[str]] = field(default_factory=dict)
     default_rules: List[str] = field(default_factory=list)
+    review_rules: List[str] = field(default_factory=list)
     worktree_base_branch: str = "develop"
+    worktree_copy_files: List[str] = field(default_factory=list)
 
     @classmethod
     def load(cls, repo_root: str) -> "ProjectConfig":
@@ -31,7 +33,9 @@ class ProjectConfig:
             test_cmd=data.get("test_cmd", ""),
             jit_rules=data.get("jit_rules", {}),
             default_rules=data.get("default_rules", []),
+            review_rules=data.get("review_rules", []),
             worktree_base_branch=data.get("worktree_base_branch", "develop"),
+            worktree_copy_files=data.get("worktree_copy_files", []),
         )
 
     @classmethod
@@ -52,7 +56,11 @@ class ProjectConfig:
                     "test/": [".agents/rules/testing.md"],
                 },
                 default_rules=["BUSINESS_RULES.md"],
+                review_rules=[
+                    "Flag Android/AndroidX imports in domain/, GlobalScope usage, hardcoded secrets, or missing unit tests for new logic."
+                ],
                 worktree_base_branch="develop",
+                worktree_copy_files=["local.properties", "app/google-services.json"],
             )
         if stack == "web":
             return cls(
@@ -66,7 +74,11 @@ class ProjectConfig:
                     "markdown/": [".agents/rules/blog_markdown.md"],
                 },
                 default_rules=[],
+                review_rules=[
+                    "Flag unescaped raw HTML, broken internal links, hardcoded secrets, or Kobweb/Silk styling violations."
+                ],
                 worktree_base_branch="develop",
+                worktree_copy_files=["local.properties", "app/google-services.json"],
             )
         return cls(name=repo_name)
 

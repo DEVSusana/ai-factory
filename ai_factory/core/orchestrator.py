@@ -6,7 +6,8 @@ from pathlib import Path
 from typing import Optional
 
 from ai_factory.core.engine import AgenticEngine
-from ai_factory.core.system_tools import set_workspace_root
+from ai_factory.core.maintenance import copy_worktree_files
+from ai_factory.core.system_tools import ToolContext, reset_tool_context, use_tool_context
 from ai_factory.project_config import ProjectConfig
 from ai_factory.providers.base import BaseLLMProvider
 
@@ -23,12 +24,14 @@ class FeatureOrchestrator:
         repo_root: str,
         review_provider: Optional[BaseLLMProvider] = None,
         max_iterations: int = 25,
+        max_cost_usd: Optional[float] = None,
     ):
         self.provider = provider
         self.review_provider = review_provider or provider
         self.repo_root = Path(repo_root).resolve()
         self.config = ProjectConfig.load(str(self.repo_root))
         self.max_iterations = max_iterations
+        self.max_cost_usd = max_cost_usd
 
     def _derive_slug(self, spec_path: Path) -> str:
         stem = spec_path.stem.lower()
@@ -50,7 +53,11 @@ class FeatureOrchestrator:
             ["git", "worktree", "add", "-b", branch_name, str(wt_path), base_branch],
             cwd=self.repo_root,
         )
-        return wt_path if proc.returncode == 0 else None
+        if proc.returncode != 0:
+            return None
+        if self.config.worktree_copy_files:
+            copy_worktree_files(self.repo_root, wt_path, self.config.worktree_copy_files)
+        return wt_path
 
     def _create_pr_prompt(self, spec_rel: str, slug: str, wt_path: Path, auto_confirm: bool = False) -> bool:
         if not shutil.which("gh"):
@@ -105,16 +112,14 @@ class FeatureOrchestrator:
             config=self.config,
             review_provider=self.review_provider,
             max_iterations=self.max_iterations,
+            max_cost_usd=self.max_cost_usd,
         )
 
-        prev_cwd = os.getcwd()
-        set_workspace_root(str(work_dir))
+        ctx_token = use_tool_context(ToolContext(workspace_root=str(work_dir)))
         try:
-            os.chdir(work_dir)
             success = engine.run(goal=goal, spec_file=str(spec_path), auto_approve=auto_confirm)
         finally:
-            set_workspace_root(None)
-            os.chdir(prev_cwd)
+            reset_tool_context(ctx_token)
 
         if not success:
             return False

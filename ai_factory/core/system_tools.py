@@ -2,34 +2,72 @@ import os
 import re
 import fnmatch
 import subprocess
+from contextvars import ContextVar
+from dataclasses import dataclass
 from typing import Dict, Any, List, Optional, Tuple
 
-# Project root (2 levels above agents_dev/core)
-PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "../.."))
-_WORKSPACE_ROOT: Optional[str] = None
-_ALLOWED_SCOPE_PATHS: Optional[List[str]] = None
+IGNORED_DIRS = {
+    ".git",
+    ".gradle",
+    ".idea",
+    ".kotlin",
+    ".kobweb",
+    ".venv",
+    ".venv_agente",
+    ".agents",
+    "__pycache__",
+    "build",
+    "node_modules",
+    "public",
+    "kotlin-js-store",
+}
+MAX_CMD_OUTPUT_CHARS = 4500
+
+@dataclass
+class ToolContext:
+    """Isolated per-engine tool execution context (workspace root & allowed write scope)."""
+
+    workspace_root: Optional[str] = None
+    allowed_scope: Optional[List[str]] = None
+
+
+_DEFAULT_CONTEXT = ToolContext()
+_CONTEXT_VAR: ContextVar[ToolContext] = ContextVar("ai_factory_tool_context", default=_DEFAULT_CONTEXT)
+
+
+def get_tool_context() -> ToolContext:
+    """Returns the active ToolContext for the current execution context."""
+    return _CONTEXT_VAR.get()
+
+
+def use_tool_context(ctx: ToolContext):
+    """Sets the active ToolContext and returns a reset token."""
+    return _CONTEXT_VAR.set(ctx)
+
+
+def reset_tool_context(token) -> None:
+    """Restores the previous ToolContext using its token."""
+    _CONTEXT_VAR.reset(token)
 
 
 def set_workspace_root(path: Optional[str]) -> None:
     """Overrides the active workspace root (e.g. for isolated git worktrees)."""
-    global _WORKSPACE_ROOT
-    _WORKSPACE_ROOT = os.path.abspath(path) if path else None
+    get_tool_context().workspace_root = os.path.abspath(path) if path else None
 
 
 def get_workspace_root() -> str:
     """Returns the active target repository root, defaulting to current working directory."""
-    return _WORKSPACE_ROOT or os.getcwd()
+    return get_tool_context().workspace_root or os.getcwd()
 
 
 def set_allowed_scope(paths: Optional[List[str]]) -> None:
     """Enforces write-time scope restrictions on patch_file and write_new_file."""
-    global _ALLOWED_SCOPE_PATHS
-    _ALLOWED_SCOPE_PATHS = list(paths) if paths else None
+    get_tool_context().allowed_scope = list(paths) if paths else None
 
 
 def get_allowed_scope() -> Optional[List[str]]:
     """Returns the active write-time allowed scope paths, if configured."""
-    return _ALLOWED_SCOPE_PATHS
+    return get_tool_context().allowed_scope
 
 
 def extract_allowed_scope_paths(spec_content: Optional[str]) -> List[str]:
@@ -61,23 +99,28 @@ def extract_allowed_scope_paths(spec_content: Optional[str]) -> List[str]:
 
 
 def is_path_in_scope(rel_path: str, allowed_paths: List[str]) -> bool:
-    """Returns True if rel_path matches any allowed path or prefix (or if no scope is set)."""
+    """Returns True if rel_path matches any allowed path or directory prefix (or if no scope is set)."""
     if not allowed_paths:
         return True
     normalized = os.path.normpath(rel_path).replace("\\", "/")
-    return any(normalized == allowed or normalized.startswith(allowed) for allowed in allowed_paths)
+    for allowed in allowed_paths:
+        clean = os.path.normpath(allowed).replace("\\", "/").rstrip("/")
+        if clean and (normalized == clean or normalized.startswith(clean + "/")):
+            return True
+    return False
 
 
 def _check_write_scope(path: str) -> Optional[str]:
     """Validates that a write target falls within the active spec scope."""
-    if not _ALLOWED_SCOPE_PATHS:
+    allowed_scope = get_allowed_scope()
+    if not allowed_scope:
         return None
     root = get_workspace_root()
     full_path = _resolve_path(path)
     rel_path = os.path.relpath(full_path, root).replace("\\", "/")
-    if is_path_in_scope(rel_path, _ALLOWED_SCOPE_PATHS):
+    if is_path_in_scope(rel_path, allowed_scope):
         return None
-    allowed_str = ", ".join(_ALLOWED_SCOPE_PATHS)
+    allowed_str = ", ".join(allowed_scope)
     return (
         f"SCOPE VIOLATION: Refusing to modify '{rel_path}' because it is outside the spec's "
         f"allowed scope ({allowed_str})."
@@ -206,9 +249,11 @@ def run_command(command: str) -> str:
             timeout=300
         )
 
-        output = (result.stdout or "") + ("\n" + result.stderr if result.stderr else "")
+        output = ((result.stdout or "") + ("\n" + result.stderr if result.stderr else "")).strip()
+        if len(output) > MAX_CMD_OUTPUT_CHARS:
+            output = output[:500] + "\n\n... [OUTPUT TRUNCATED FOR FINOPS] ...\n\n" + output[-4000:]
         status = "SUCCESS" if result.returncode == 0 else f"FAILED (Exit Code {result.returncode})"
-        return f"=== Command: {command} [{status}] ===\n{output.strip()}"
+        return f"=== Command: {command} [{status}] ===\n{output}"
     except subprocess.TimeoutExpired:
         return f"ERROR: Command '{command}' timed out after 300 seconds."
     except Exception as e:
@@ -224,12 +269,9 @@ def list_files(directory: str = ".", pattern: Optional[str] = None) -> str:
         return f"ERROR: Directory '{directory}' not found."
 
     results = []
-    # Standard exclusions to prevent context saturation
-    ignored_dirs = {".git", ".gradle", "build", ".idea", ".venv_agente", "__pycache__"}
-
     workspace_root = get_workspace_root()
     for root, dirs, files in os.walk(full_dir):
-        dirs[:] = [d for d in dirs if d not in ignored_dirs]
+        dirs[:] = [d for d in dirs if d not in IGNORED_DIRS]
         rel_root = os.path.relpath(root, workspace_root)
         for f in files:
             if pattern and not fnmatch.fnmatch(f, pattern):

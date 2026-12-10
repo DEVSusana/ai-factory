@@ -1,3 +1,4 @@
+import json
 import os
 import time
 from typing import Any, Dict, List, Optional
@@ -8,12 +9,15 @@ from ai_factory.core.interactive import (
     execute_interactive_tool,
     show_diff_and_confirm,
 )
+from ai_factory.core.repo_map import build_repo_map
 from ai_factory.core.system_tools import (
     SYSTEM_TOOLS,
+    ToolContext,
     execute_system_tool,
     extract_allowed_scope_paths,
     get_workspace_root,
-    set_allowed_scope,
+    reset_tool_context,
+    use_tool_context,
 )
 from ai_factory.core.telemetry import RunLedger, RunRecord
 from ai_factory.project_config import ProjectConfig
@@ -35,6 +39,7 @@ class AgenticEngine:
         max_iterations: int = 30,
         enable_blind_review: bool = True,
         max_review_rounds: int = 1,
+        max_cost_usd: Optional[float] = None,
     ):
         self.provider = provider
         self.config = config
@@ -42,6 +47,7 @@ class AgenticEngine:
         self.max_iterations = max_iterations
         self.enable_blind_review = enable_blind_review
         self.max_review_rounds = max_review_rounds
+        self.max_cost_usd = max_cost_usd
         self.tools = SYSTEM_TOOLS + INTERACTIVE_TOOLS
 
     def _load_project_guidelines(self, workspace_root: str) -> str:
@@ -99,6 +105,9 @@ class AgenticEngine:
         jit_rules = self._load_jit_rules(workspace_root, spec_content)
         if jit_rules:
             base_prompt += f"\n\n{jit_rules}"
+        repo_map = build_repo_map(workspace_root, spec_content=spec_content)
+        if repo_map:
+            base_prompt += f"\n\n### REPOSITORY MAP (paths & symbols):\n{repo_map}"
         if spec_content:
             base_prompt += f"\n\n### ACTIVE FEATURE SPECIFICATION:\n{spec_content}"
         return base_prompt
@@ -110,6 +119,49 @@ class AgenticEngine:
             return execute_interactive_tool(name, args)
         return f"ERROR: Tool '{name}' is not registered."
 
+    def _compact_tool_results(self, messages: List[Dict[str, Any]], keep_recent: int = 2, max_chars: int = 800) -> None:
+        """Truncates verbose tool outputs in older turns to prevent quadratic token growth."""
+        tool_indices = [i for i, m in enumerate(messages) if m.get("role") == "tool_results"]
+        for idx in tool_indices[:-keep_recent] if len(tool_indices) > keep_recent else []:
+            for tr in messages[idx].get("tools", []):
+                content = str(tr.get("content", ""))
+                if len(content) > max_chars:
+                    tr["content"] = (
+                        content[:200]
+                        + "\n... [TRUNCATED OLD TOOL OUTPUT FOR FINOPS] ...\n"
+                        + content[-(max_chars - 200):]
+                    )
+
+    def dry_run(self, goal: str, spec_file: Optional[str] = None) -> Dict[str, Any]:
+        """Zero-cost preflight: resolves prompt, JIT rules, scope, and estimated base tokens without calling an LLM."""
+        workspace_root = get_workspace_root()
+        spec_content = None
+        if spec_file:
+            full_spec_path = spec_file if os.path.isabs(spec_file) else os.path.join(workspace_root, spec_file)
+            if os.path.exists(full_spec_path):
+                with open(full_spec_path, "r", encoding="utf-8") as f:
+                    spec_content = f.read()
+
+        system_prompt = self._build_system_prompt(workspace_root, spec_content)
+        jit_files = self._select_jit_rule_files(spec_content)
+        allowed_scope = extract_allowed_scope_paths(spec_content)
+        reviewer = BlindReviewer(provider=self.review_provider, repo_root=workspace_root, config=self.config)
+        verification_cmds = reviewer._extract_verification_commands(spec_content)
+        estimated_base_tokens = (len(system_prompt) + len(goal)) // 4
+
+        return {
+            "project": self.config.name,
+            "persona": self.config.persona,
+            "builder_model": getattr(self.provider, "model", ""),
+            "reviewer_model": getattr(self.review_provider, "model", ""),
+            "jit_rules_selected": jit_files,
+            "allowed_scope": allowed_scope,
+            "verification_commands": verification_cmds,
+            "review_rules": self.config.review_rules,
+            "estimated_base_input_tokens": estimated_base_tokens,
+            "max_cost_usd": self.max_cost_usd,
+        }
+
     def run(self, goal: str, spec_file: Optional[str] = None, auto_approve: bool = False) -> bool:
         workspace_root = get_workspace_root()
         spec_content = None
@@ -119,7 +171,11 @@ class AgenticEngine:
                 with open(full_spec_path, "r", encoding="utf-8") as f:
                     spec_content = f.read()
 
-        set_allowed_scope(extract_allowed_scope_paths(spec_content))
+        ctx = ToolContext(
+            workspace_root=workspace_root,
+            allowed_scope=extract_allowed_scope_paths(spec_content) or None,
+        )
+        ctx_token = use_tool_context(ctx)
         record = RunRecord(
             project=self.config.name,
             goal=goal,
@@ -142,7 +198,7 @@ class AgenticEngine:
                 print(record.format_summary_line())
             except Exception:
                 pass
-            set_allowed_scope(None)
+            reset_tool_context(ctx_token)
 
     def _run_loop(
         self,
@@ -156,8 +212,11 @@ class AgenticEngine:
         messages: List[Dict[str, Any]] = [{"role": "user", "content": goal}]
         iteration = 0
         review_round = 0
+        last_tool_sig: Optional[str] = None
+        repeat_count = 0
 
         while iteration < self.max_iterations:
+            self._compact_tool_results(messages)
             try:
                 response = self.provider.chat(messages=messages, tools=self.tools, system_prompt=system_prompt)
                 record.record_response(response)
@@ -167,12 +226,24 @@ class AgenticEngine:
                 record.outcome = "error"
                 return False
 
+            if self.max_cost_usd is not None and record.estimated_cost_usd >= self.max_cost_usd:
+                print(f"🛑 FinOps budget limit reached (${record.estimated_cost_usd:.4f} >= ${self.max_cost_usd:.4f}). Stopping.")
+                record.iterations = iteration + 1
+                record.outcome = "budget_exceeded"
+                return False
+
             if not response.has_tool_calls:
                 if self.enable_blind_review:
-                    reviewer = BlindReviewer(provider=self.review_provider, repo_root=workspace_root)
+                    reviewer = BlindReviewer(provider=self.review_provider, repo_root=workspace_root, config=self.config)
                     review_result = reviewer.review(goal=goal, spec_content=spec_content)
+                    record.record_response(review_result)
                     record.blind_review_passed = review_result.passed
                     print(f"\n{review_result.report}\n")
+                    if self.max_cost_usd is not None and record.estimated_cost_usd >= self.max_cost_usd:
+                        print(f"🛑 FinOps budget limit reached after review (${record.estimated_cost_usd:.4f} >= ${self.max_cost_usd:.4f}).")
+                        record.iterations = iteration + 1
+                        record.outcome = "budget_exceeded"
+                        return False
                     if not review_result.passed:
                         if review_round < self.max_review_rounds:
                             review_round += 1
@@ -191,6 +262,22 @@ class AgenticEngine:
                 record.iterations = iteration + 1
                 record.outcome = "approved" if approved else "rejected"
                 return approved
+
+            tool_sig = json.dumps(
+                [{"name": tc.name, "args": tc.args} for tc in response.tool_calls],
+                sort_keys=True,
+                default=str,
+            )
+            if tool_sig == last_tool_sig:
+                repeat_count += 1
+                if repeat_count >= 3:
+                    print("🛑 Stall detected: identical tool calls repeated 3 times. Stopping.")
+                    record.iterations = iteration + 1
+                    record.outcome = "stalled"
+                    return False
+            else:
+                last_tool_sig = tool_sig
+                repeat_count = 1
 
             messages.append({
                 "role": "assistant",

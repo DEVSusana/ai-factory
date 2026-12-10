@@ -1,4 +1,5 @@
 import os
+import time
 from typing import List, Dict, Any
 from ai_factory.providers.base import BaseLLMProvider, LLMResponse, ToolCall
 
@@ -26,7 +27,7 @@ class AnthropicProvider(BaseLLMProvider):
                 "To install it, run:\n"
                 "  pip3 install --break-system-packages anthropic\n"
                 "or in your virtual environment:\n"
-                "  pip install -r agents_dev/requirements.txt"
+                "  pip install -e ."
             )
 
         if not self.api_key:
@@ -117,7 +118,21 @@ class AnthropicProvider(BaseLLMProvider):
         if anthropic_tools:
             kwargs["tools"] = anthropic_tools
 
-        response = client.messages.create(**kwargs)
+        max_retries = 3
+        delay = 6
+        for attempt in range(max_retries + 1):
+            try:
+                response = client.messages.create(**kwargs)
+                break
+            except Exception as e:
+                err_str = str(e).lower()
+                is_transient = any(code in err_str for code in ["429", "rate_limit", "500", "503", "overloaded"])
+                if is_transient and attempt < max_retries:
+                    print(f"⚠️ Anthropic transient error. Waiting {delay}s before retry ({attempt + 1}/{max_retries})...")
+                    time.sleep(delay)
+                    delay *= 2
+                    continue
+                raise e
 
         text_content = ""
         tool_calls = []

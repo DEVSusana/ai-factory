@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Dict, List, Optional
 
+from ai_factory.core.maintenance import copy_worktree_files
 from ai_factory.core.system_tools import extract_allowed_scope_paths
 from ai_factory.project_config import ProjectConfig
 
@@ -81,6 +82,8 @@ class SwarmOrchestrator:
                 return SwarmWorkerResult(
                     spec_file, slug, str(wt_path), False, f"Worktree creation failed: {wt_proc.stderr.strip()}"
                 )
+            if self.config.worktree_copy_files:
+                copy_worktree_files(self.repo_root, wt_path, self.config.worktree_copy_files)
 
         cmd = [
             sys.executable,
