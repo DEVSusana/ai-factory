@@ -427,6 +427,32 @@ class TestAiFactory(unittest.TestCase):
             self.assertEqual(r2_ws, os.path.realpath(d2) if os.path.realpath(d2) == r2_ws else os.path.abspath(d2))
             self.assertEqual(r2_scope, ["presentation/"])
 
+    def test_web_preset_and_ledger_repo_root_persistence(self):
+        cfg = ProjectConfig.default_for_stack("devsusana-portfolio", stack="web")
+        self.assertEqual(cfg.worktree_copy_files, [])
+        self.assertIn(".agents/rules/ui_kobweb.md", cfg.default_rules)
+        self.assertNotIn(".agents/rules/seo.md", cfg.jit_rules.get("pages/", []))
+
+        with tempfile.TemporaryDirectory() as main_repo, tempfile.TemporaryDirectory() as wt_dir:
+            mock_provider = MagicMock()
+            mock_provider.model = "gemini-3.1-flash-lite"
+            mock_provider.chat.return_value = LLMResponse(
+                content="Done",
+                input_tokens=500,
+                output_tokens=50,
+                model="gemini-3.1-flash-lite",
+            )
+            set_workspace_root(wt_dir)
+            engine = AgenticEngine(
+                provider=mock_provider,
+                config=cfg,
+                enable_blind_review=False,
+                ledger_repo_root=main_repo,
+            )
+            self.assertTrue(engine.run(goal="Worktree ledger test", auto_approve=True))
+            self.assertEqual(RunLedger(repo_root=main_repo).summarize()["total_runs"], 1)
+            self.assertEqual(RunLedger(repo_root=wt_dir).summarize()["total_runs"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

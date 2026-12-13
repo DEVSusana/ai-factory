@@ -40,6 +40,7 @@ class AgenticEngine:
         enable_blind_review: bool = True,
         max_review_rounds: int = 1,
         max_cost_usd: Optional[float] = None,
+        ledger_repo_root: Optional[str] = None,
     ):
         self.provider = provider
         self.config = config
@@ -48,6 +49,7 @@ class AgenticEngine:
         self.enable_blind_review = enable_blind_review
         self.max_review_rounds = max_review_rounds
         self.max_cost_usd = max_cost_usd
+        self.ledger_repo_root = ledger_repo_root
         self.tools = SYSTEM_TOOLS + INTERACTIVE_TOOLS
 
     def _load_project_guidelines(self, workspace_root: str) -> str:
@@ -194,7 +196,7 @@ class AgenticEngine:
         finally:
             record.duration_sec = round(time.monotonic() - start_time, 2)
             try:
-                RunLedger(repo_root=workspace_root).append(record)
+                RunLedger(repo_root=self.ledger_repo_root or workspace_root).append(record)
                 print(record.format_summary_line())
             except Exception:
                 pass
@@ -217,6 +219,8 @@ class AgenticEngine:
 
         while iteration < self.max_iterations:
             self._compact_tool_results(messages)
+            builder_model = getattr(self.provider, "model", "builder")
+            print(f"🤖 [Iter {iteration + 1}/{self.max_iterations}] Calling {builder_model}...", flush=True)
             try:
                 response = self.provider.chat(messages=messages, tools=self.tools, system_prompt=system_prompt)
                 record.record_response(response)
@@ -234,6 +238,8 @@ class AgenticEngine:
 
             if not response.has_tool_calls:
                 if self.enable_blind_review:
+                    reviewer_model = getattr(self.review_provider, "model", "reviewer")
+                    print(f"🔍 Running BlindReviewer ({reviewer_model})...", flush=True)
                     reviewer = BlindReviewer(provider=self.review_provider, repo_root=workspace_root, config=self.config)
                     review_result = reviewer.review(goal=goal, spec_content=spec_content)
                     record.record_response(review_result)
@@ -289,6 +295,9 @@ class AgenticEngine:
             tool_responses = []
             for tc in response.tool_calls:
                 record.tool_calls += 1
+                target_arg = tc.args.get("path") or tc.args.get("command") or tc.args.get("directory") or ""
+                target_preview = f" {str(target_arg)[:80]}" if target_arg else ""
+                print(f"🔧 [{tc.name}]{target_preview}", flush=True)
                 tool_output = self._dispatch_tool(tc.name, tc.args)
                 tool_responses.append({"tool_call_id": tc.id, "tool_name": tc.name, "content": tool_output})
 

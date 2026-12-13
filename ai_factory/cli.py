@@ -35,6 +35,11 @@ def main(argv=None) -> int:
     run_p.add_argument("--pr", action="store_true", help="Offer GitHub PR creation after approval")
     run_p.add_argument("--auto", action="store_true", help="Auto-confirm prompts")
     run_p.add_argument("--max-cost-usd", type=float, default=None, help="FinOps budget cap in USD")
+    run_p.add_argument(
+        "--ledger-repo",
+        default=None,
+        help="Optional repository root where FinOps telemetry ledger is stored (defaults to --repo)",
+    )
 
     dry_p = sub.add_parser("dry-run", help="Zero-cost preflight: inspect JIT rules, scope, and estimated base tokens")
     dry_p.add_argument("--repo", default=".", help="Path to target repository")
@@ -172,6 +177,7 @@ def main(argv=None) -> int:
             review_provider=reviewer,
             repo_root=repo_root,
             max_cost_usd=args.max_cost_usd,
+            ledger_repo_root=args.ledger_repo,
         )
         ok = orchestrator.run(
             spec_file=args.spec,

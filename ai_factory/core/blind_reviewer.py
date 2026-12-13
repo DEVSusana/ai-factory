@@ -252,6 +252,8 @@ Then provide:
             if verification_commands is not None
             else self._extract_verification_commands(spec_content)
         )
+        if cmds:
+            print(f"🧪 BlindReviewer: running {len(cmds)} verification command(s)...", flush=True)
         cmds_passed, cmds_log = self._run_verification_commands(cmds)
         if not cmds_passed:
             return ReviewResult(
@@ -275,6 +277,8 @@ Then provide:
             f"### GIT DIFF:\n```diff\n{diff}\n```\n"
         )
 
+        reviewer_model = getattr(self.provider, "model", "reviewer")
+        print(f"⚖️ BlindReviewer: requesting LLM verdict ({reviewer_model})...", flush=True)
         response = self.provider.chat(
             messages=[{"role": "user", "content": user_prompt}],
             tools=[],

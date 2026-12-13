@@ -2,6 +2,8 @@
 
 Decoupled, model-agnostic **Spec-Driven AI Factory** for Android, Kotlin/Kobweb Web, and multi-vertical white-label products.
 
+> 📖 **Documentación completa en español (arquitectura, módulos, flujos y checklist de pruebas):** [docs/ARCHITECTURE_AND_GUIDE.md](docs/ARCHITECTURE_AND_GUIDE.md)
+
 ## Installation (Editable)
 
 ```bash

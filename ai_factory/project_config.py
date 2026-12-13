@@ -70,15 +70,16 @@ class ProjectConfig:
                 test_cmd="",
                 jit_rules={
                     "components/": [".agents/rules/ui_kobweb.md"],
-                    "pages/": [".agents/rules/ui_kobweb.md", ".agents/rules/seo.md"],
+                    "pages/": [".agents/rules/ui_kobweb.md"],
+                    "styles/": [".agents/rules/ui_kobweb.md"],
                     "markdown/": [".agents/rules/blog_markdown.md"],
                 },
-                default_rules=[],
+                default_rules=[".agents/rules/ui_kobweb.md"],
                 review_rules=[
                     "Flag unescaped raw HTML, broken internal links, hardcoded secrets, or Kobweb/Silk styling violations."
                 ],
                 worktree_base_branch="develop",
-                worktree_copy_files=["local.properties", "app/google-services.json"],
+                worktree_copy_files=[],
             )
         return cls(name=repo_name)
 

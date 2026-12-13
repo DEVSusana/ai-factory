@@ -25,6 +25,7 @@ class FeatureOrchestrator:
         review_provider: Optional[BaseLLMProvider] = None,
         max_iterations: int = 25,
         max_cost_usd: Optional[float] = None,
+        ledger_repo_root: Optional[str] = None,
     ):
         self.provider = provider
         self.review_provider = review_provider or provider
@@ -32,6 +33,7 @@ class FeatureOrchestrator:
         self.config = ProjectConfig.load(str(self.repo_root))
         self.max_iterations = max_iterations
         self.max_cost_usd = max_cost_usd
+        self.ledger_repo_root = str(Path(ledger_repo_root).resolve()) if ledger_repo_root else str(self.repo_root)
 
     def _derive_slug(self, spec_path: Path) -> str:
         stem = spec_path.stem.lower()
@@ -113,6 +115,7 @@ class FeatureOrchestrator:
             review_provider=self.review_provider,
             max_iterations=self.max_iterations,
             max_cost_usd=self.max_cost_usd,
+            ledger_repo_root=self.ledger_repo_root,
         )
 
         ctx_token = use_tool_context(ToolContext(workspace_root=str(work_dir)))

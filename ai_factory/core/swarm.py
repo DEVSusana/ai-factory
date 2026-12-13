@@ -92,6 +92,8 @@ class SwarmOrchestrator:
             "run",
             "--repo",
             str(wt_path),
+            "--ledger-repo",
+            str(self.repo_root),
             "--spec",
             str(spec_path.resolve()),
             "--provider",
