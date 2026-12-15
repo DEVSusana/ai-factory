@@ -1,16 +1,33 @@
-# AI Factory
+<h1 align="center">AI Factory</h1>
 
-Decoupled, model-agnostic **Spec-Driven AI Factory** for Android, Kotlin/Kobweb Web, and multi-vertical white-label products.
+<p align="center">
+  <strong>Decoupled, model-agnostic Spec-Driven AI Factory</strong><br>
+  Android · Kotlin/Kobweb Web · Multi-Vertical White-Label Products
+</p>
 
-> 📖 **Documentación completa en español (arquitectura, módulos, flujos y checklist de pruebas):** [docs/ARCHITECTURE_AND_GUIDE.md](docs/ARCHITECTURE_AND_GUIDE.md)
+<p align="center">
+  <a href="./docs/ARCHITECTURE_AND_GUIDE.md">
+    <img src="https://img.shields.io/badge/Docs-Architecture%20%26%20Guide%20(ES)-3B82F6?style=for-the-badge&labelColor=0D1117" alt="Architecture and Guide">
+  </a>
+  <img src="https://img.shields.io/badge/Python-3.10%2B-161B22?style=for-the-badge&logo=python&logoColor=60A5FA" alt="Python 3.10+">
+  <img src="https://img.shields.io/badge/Protocol-MCP%20(JSON--RPC%202.0)-161B22?style=for-the-badge&logoColor=60A5FA" alt="MCP Server">
+</p>
 
-## Installation (Editable)
+---
+
+> **Documentación completa en español (arquitectura, módulos, flujos y checklist de pruebas):** [docs/ARCHITECTURE_AND_GUIDE.md](docs/ARCHITECTURE_AND_GUIDE.md)
+
+---
+
+### Installation (Editable)
 
 ```bash
 python3 -m pip install -e .
 ```
 
-## Repository Contract (`.agents/factory.json`)
+---
+
+### Repository Contract (`.agents/factory.json`)
 
 Each target product repository defines its stack contract in `.agents/factory.json`:
 
@@ -22,7 +39,9 @@ Each target product repository defines its stack contract in `.agents/factory.js
 - `review_rules`: Stack-specific review rules enforced by `BlindReviewer`.
 - `worktree_base_branch`: Base branch for isolated feature worktrees (default `develop`).
 
-## CLI Commands
+---
+
+### CLI Commands
 
 ```bash
 # 1. Initialize .agents/factory.json in any product repository
@@ -61,3 +80,9 @@ ai-factory clean --repo /path/to/HomeTutorPro --delete-branches
 # 12. Start stdio JSON-RPC 2.0 MCP server for Antigravity / IDE clients
 ai-factory mcp
 ```
+
+---
+
+<p align="center">
+  <sub>Spec-Driven AI Factory — JIT context · Blind Review · Worktree Orchestration · FinOps Telemetry</sub>
+</p>
